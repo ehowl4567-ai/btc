@@ -90,7 +90,7 @@ dialog h2{font-size:30px;line-height:1.2;margin-bottom:10px}#db{white-space:pre-
       <textarea id="text" readonly hidden rows="6" aria-label="클로드에 붙여넣을 내용"></textarea></section>
     <section id="final" class="panel"></section>
     <section id="log" class="panel"><h2>체어 기록장</h2><p id="lognote"></p><ul id="logs"></ul><p>수급까지 포함한 체어의 실제 판단을 적고, 그 뒤에 나온 5분봉으로 채점합니다. 1시간 안에 진입가에 닿지 않으면 매매하지 않은 것으로 봅니다. 수수료는 뺐고 펀딩비와 미끄러짐은 넣지 않았습니다. 앱을 열어 둔 동안만 새로 적지만, 이미 적은 것은 닫았다가 열어도 이어서 채점합니다.</p><div class="tabs"><button type="button" id="logcopy">기록 백업 복사</button><button type="button" id="logload">백업 불러오기</button></div><textarea id="logtext" hidden rows="4" aria-label="기록 백업"></textarea></section>
-    <section id="span" class="panel"><h2>수급 변화</h2><div id="spanbox"></div><p>'그 전'은 바로 앞 같은 길이의 시간입니다. CVD는 시장가 순매수가 전체 거래량에서 차지하는 비율입니다. 현물은 거래소를 바꿔도 바이낸스 기준입니다. 이 표는 참고용이라 체어 점수에는 들어가지 않습니다.</p></section>
+    <section id="span" class="panel"><h2>수급 변화</h2><div id="spanbox"></div><p>'그 전'은 바로 앞 같은 길이의 시간입니다. CVD는 시장가 순매수가 전체 거래량에서 차지하는 비율입니다. 현물은 거래소를 바꿔도 바이낸스 기준입니다. 이 표에서는 현물 CVD의 최근 4시간 방향만 체어 점수에 들어갑니다.</p></section>
     <section id="map" class="panel"><h2>청산맵 (추정)</h2><ul id="mapbox"></ul><p>위 파란 막대는 숏, 아래 빨간 막대는 롱이 청산될 것으로 추정한 가격대입니다. 길수록 많습니다. <span id="mapage"></span></p></section>
     <section id="cal" class="panel"><h2>중요 지표 발표</h2><ul id="calbox"></ul><p id="calnote"></p></section>
     <section id="desk" class="panel"><h2>계산실</h2>
@@ -339,7 +339,7 @@ const OLD = 9e5, lateBar = (rows, ms, now = Date.now()) => !rows?.length || now 
 function recent(x, now = Date.now()) { const out = { ...x }, age = {}, old = []; for (const k of ['oi', 'ls', 'top', 'opt', 'oi5', 'm5', 'spot']) { const v = x[k]; if (!v?.length) continue; age[k] = now - (x.at?.[k] ?? now); if (age[k] > OLD || k !== 'opt' && now - v[v.length - 1].t > (k.endsWith('5') || k === 'spot' ? 18e5 : 3 * 36e5)) { out[k] = null; old.push(k); } }
   if (x.h1?.length && lateBar(x.h1, 36e5 + 12e4, now)) { out.h1 = null; old.push('h1'); } return { ...out, age, old }; }
 const ago = ms => ms == null ? '' : ms < 6e4 ? '방금 받은 자료입니다.' : `${Math.floor(ms / 6e4)}분 전에 받은 자료입니다.`;
-// 최근 1시간과 4시간의 변화, 그리고 바로 앞 같은 길이의 변화. 5분봉으로 계산하며 보여 주기만 하고 체어 점수에는 넣지 않는다
+// 최근 1시간과 4시간의 변화, 그리고 바로 앞 같은 길이의 변화. 5분봉으로 계산하며 체어 점수에는 4시간 현물 방향(spot4)만 들어간다
 // at은 5분봉을 받은 시각. 그때 이미 끝난 봉만 쓴다. live는 바이비트처럼 지난 수급이 없을 때 직접 모은 순매수
 function spans(m5, oi5, live, at) {
   const M = 3e5, z = m5.filter(b => b.t + M <= at), first = live?.size ? Math.min(...live.keys()) : Infinity, d = z.map(b => b.b != null ? 2 * b.b - b.v : b.t > first ? live.get(b.t) ?? null : null); if (z.length < 12) return null; let have = 0; while (have < d.length && d[d.length - 1 - have] != null) have++;
@@ -356,7 +356,7 @@ const sideWord = x => x == null ? '모으는 중' : x > 0 ? '매수 우세' : x 
 function turns(q) { const [a, b] = q.list, o = []; if (a.side && b.side && a.side !== b.side) o.push(`시장가 주문은 4시간으로 보면 ${sideWord(b.side)}지만, 최근 1시간은 ${sideWord(a.side)}로 바뀌었습니다.`);
   for (const x of q.list) if (x.side && x.spotSide && x.side !== x.spotSide) o.push(`최근 ${x.h}시간, 선물은 ${sideWord(x.side)}인데 현물은 ${sideWord(x.spotSide)}입니다.`);
   if (a.oi != null && b.oi != null && Math.abs(a.oi) >= .25 && Math.abs(b.oi) >= .5 && a.oi * b.oi < 0) o.push(`미결제약정은 4시간으로 보면 ${b.oi > 0 ? '늘었지만' : '줄었지만'}, 최근 1시간은 ${a.oi > 0 ? '늘고' : '줄고'} 있습니다.`); return o; }
-function digest(bars, x, live) { const p = bars[bars.length - 1].c, line = cvd(bars, live); return { p, line, age: x.age || {}, old: x.old || [], span: x.m5?.length ? withSpot(spans(x.m5, x.oi5, x.live5, x.at?.m5 ?? 0), x.spot?.length ? spans(x.spot, null, null, x.at?.spot ?? 0) : null) : null, cvd: cvdState(bars, line), oi: x.oi?.length && x.h1?.length ? oiState(x.oi, x.h1, p) : null, map: x.oi?.length && x.h1?.length ? liqMap(x.oi, x.h1, p, Math.max(100, Math.round(p * .0075 / 100) * 100), .075) : null, ls: x.ls?.[x.ls.length - 1]?.long ?? null, top: x.top?.[x.top.length - 1]?.long ?? null, opt: x.opt?.length ? bigExpiry(x.opt) : null, near: x.opt?.[0] || null, ev: events(x.cal), liq: liqSum(x.liqs || []) }; }
+function digest(bars, x, live) { const w = x.spot?.length ? spans(x.spot, null, null, x.at?.spot ?? 0) : null, p = bars[bars.length - 1].c, line = cvd(bars, live); return { p, line, age: x.age || {}, old: x.old || [], span: x.m5?.length ? withSpot(spans(x.m5, x.oi5, x.live5, x.at?.m5 ?? 0), w) : null, spot4: w?.list[1].side ?? null, cvd: cvdState(bars, line), oi: x.oi?.length && x.h1?.length ? oiState(x.oi, x.h1, p) : null, map: x.oi?.length && x.h1?.length ? liqMap(x.oi, x.h1, p, Math.max(100, Math.round(p * .0075 / 100) * 100), .075) : null, ls: x.ls?.[x.ls.length - 1]?.long ?? null, top: x.top?.[x.top.length - 1]?.long ?? null, opt: x.opt?.length ? bigExpiry(x.opt) : null, near: x.opt?.[0] || null, ev: events(x.cal), liq: liqSum(x.liqs || []) }; }
 
 const STAFF = { map: ['맵', '청산맵', 'info'], burn: ['번', '실시간 청산', 'info'], pain: ['페인', '옵션 맥스페인', 'info'], cal: ['캘리', '지표 발표', 'info'], oi: ['오이', '미결제약정', 'flow'], cvd: ['큐브', 'CVD 수급', 'flow'], ratio: ['레이', '롱숏 비율', 'flow'], line: ['라인', '추세', 'analysis'], vala: ['발라', '펀딩비', 'analysis'], feed: ['피드', '거래량', 'analysis'], mood: ['무드', 'RSI', 'analysis'], tick: ['틱', 'MACD', 'analysis'], ox: ['황소', '롱 근거', 'debate'], bruin: ['곰', '숏 근거', 'debate'],
   dash: ['대시', '돌파 가격', 'risk'], shield: ['쉴드', '청산 거리', 'risk'], mid: ['미들', '변동폭', 'risk'], cap: ['캡', '신호 집계', 'desk'], chair: ['체어', '최종 종합판단', 'desk'] };
@@ -421,7 +421,7 @@ function flowText(d) { const o = []; if (d.oi) o.push(`미결제약정 ${d.oi.h}
   if (d.map) o.push(`추정 청산 구간: 위 ${d.map.upMax ? usd(d.map.upMax.p, 0) : '없음'}, 아래 ${d.map.dnMax ? usd(d.map.dnMax.p, 0) : '없음'} (공개 자료로 만든 추정)`); if (d.liq.n) o.push(`최근 관측 청산: 롱 ${won(d.liq.long)}, 숏 ${won(d.liq.short)}`); if (d.opt) o.push(`옵션 맥스페인 ${usd(d.opt.pain, 0)}, 만기 ${when(d.opt.t)}`); if (d.ev.length) o.push('다가오는 발표: ' + d.ev.slice(0, 3).map(e => `${when(e.t)} ${e.name}`).join(', ')); return o.join('\n'); }
 
 // 신호별 비중. 4시간 흐름을 가장 크게 본다. 제가 정한 값이다
-const WEIGHT = { '4시간 흐름': 2.5, '1시간 흐름': 1, 'CVD 수급': 1.5, 미결제약정: 1.5, MACD: 1, '20봉 평균': .5, RSI: .5, 거래량: .5, 펀딩비: .5, '롱숏 비율': .5 };
+const WEIGHT = { '4시간 흐름': 2.5, '1시간 흐름': 1, 'CVD 수급': 1.5, '현물 CVD': 1.5, 미결제약정: 1.5, MACD: 1, '20봉 평균': .5, RSI: .5, 거래량: .5, 펀딩비: .5, '롱숏 비율': .5 };
 const trendOf = (c, a, b) => a == null || b == null ? 0 : c > a && a > b ? 1 : c < a && a < b ? -1 : 0;
 function bigTrend(rows) { if (!rows || rows.length < 62) return null; const v = rows.slice(0, -1).map(x => x.c); return trendOf(v.at(-1), sma(v, 20).at(-1), sma(v, 60).at(-1)); }
 // 단타 방향. 4시간에 흐름이 있고 1시간이 반대가 아니면 그 방향이다. 50일선은 막지 않고 주의만 준다
@@ -438,7 +438,7 @@ function setup(z, atr, ma, k, M) {
 // 차트에서 고른 봉과 상관없이 1일, 4시간, 1시간을 함께 본다. b는 1시간봉이고 마지막 봉은 진행 중
 function judge(b, s, info, d, { h4, d1, lev, account, risk }) {
   const z = b.slice(0, -1), i = z.length - 1, p = d.p, atr = s.atr[i], slow = slowSide(d1, b[b.length - 1].t), fr = [['1일', slow?.side], ['4시간', bigTrend(h4)], ['1시간', bigTrend(b)]]; if (fr.some(x => x[1] == null)) return null;
-  const sig = [...fr.slice(1).map(([n, side]) => ({ name: n + ' 흐름', side, why: `${n}봉이 ${side > 0 ? '오름세입니다' : side < 0 ? '내림세입니다' : '뚜렷한 흐름이 없습니다'}` })), ...signals(z, s, info, d).filter(x => WEIGHT[x.name])], go = agree(fr[1][1], fr[2][1]), vs = go !== 0 && go !== slow.side;
+  const sig = [...fr.slice(1).map(([n, side]) => ({ name: n + ' 흐름', side, why: `${n}봉이 ${side > 0 ? '오름세입니다' : side < 0 ? '내림세입니다' : '뚜렷한 흐름이 없습니다'}` })), ...signals(z, s, info, d).filter(x => WEIGHT[x.name]), ...(d.spot4 == null ? [] : [{ name: '현물 CVD', side: d.spot4, why: d.spot4 > 0 ? '현물은 4시간 동안 시장가 매수가 더 많습니다' : d.spot4 < 0 ? '현물은 4시간 동안 시장가 매도가 더 많습니다' : '현물은 매수와 매도가 비슷합니다' }])], go = agree(fr[1][1], fr[2][1]), vs = go !== 0 && go !== slow.side;
   const all = sig.reduce((a, x) => a + WEIGHT[x.name], 0), score = Math.round(sig.reduce((a, x) => a + x.side * WEIGHT[x.name], 0) / all * 100), dir = score >= 20 ? 1 : score <= -20 ? -1 : 0;
   const label = score >= 50 ? '강한 상승' : dir > 0 ? '약한 상승' : score <= -50 ? '강한 하락' : dir < 0 ? '약한 하락' : '방향 불분명';
   const M = d.map, ev = d.ev[0], soon = !!ev && ev.t - Date.now() < 36e5, { R, S, ups, dns } = setup(z, atr, s.ma20[i], 1, M);
@@ -486,7 +486,7 @@ function follow(e, bars) {
   return x;
 }
 const score = a => { const n = a.length, sum = a.reduce((s, x) => s + x.r, 0), m = n ? sum / n : 0; return { n, win: n ? a.filter(x => x.r > 0).length / n * 100 : 0, sum, avg: m, err: n > 1 ? 1.96 * Math.sqrt(a.reduce((s, x) => s + (x.r - m) ** 2, 0) / (n - 1) / n) : Infinity }; };
-const LOGSIG = ['CVD 수급', '미결제약정', '롱숏 비율', '펀딩비', '거래량', 'MACD', 'RSI'];
+const LOGSIG = ['CVD 수급', '현물 CVD', '미결제약정', '롱숏 비율', '펀딩비', '거래량', 'MACD', 'RSI'];
 function logReport(log) { const d = log.filter(x => x.s === 'done'); return { pick: score(d.filter(x => x.pick && !x.vs)), vs: score(d.filter(x => x.pick && x.vs)), skip: score(d.filter(x => !x.pick)), open: log.filter(x => x.s === 'wait' || x.s === 'in'), miss: log.filter(x => x.s === 'miss').length, sigs: LOGSIG.map(n => ({ n, yes: score(d.filter(x => x.sig[n] === x.k)), no: score(d.filter(x => x.sig[n] === -x.k)) })) }; }
 // 붙여넣은 기록은 모양이 맞는 것만 받고, 같은 판단은 더 많이 채점된 쪽을 남긴다
 function mergeLog(a, b) {
@@ -634,7 +634,7 @@ function talk(force) {
   $('votes').replaceChildren(...sig.map(x => { const l = el('li'); l.append(el('span', x.name), el('b', x.side > 0 ? '롱' : x.side < 0 ? '숏' : '중립', x.side > 0 ? 'up' : x.side < 0 ? 'down' : '')); return l; }));
 }
 // 버튼을 누르는 도중 다시 그려져 눌림이 사라지지 않게, 내용이 바뀔 때만 새로 그린다
-let shown = ''; const missing = () => [['oi', '미결제약정과 청산맵'], ['ls', '롱숏 비율']].filter(([k]) => !ext[k]?.length || dg?.old.includes(k)).map(x => x[1]).join(', ');
+let shown = ''; const missing = () => [['oi', '미결제약정과 청산맵'], ['ls', '롱숏 비율'], ['spot', '현물 CVD']].filter(([k]) => !ext[k]?.length || dg?.old.includes(k)).map(x => x[1]).join(', ');
 function verdict(j) {
   const key = j ? JSON.stringify([j.slow, j.fr, j.label, j.score, j.advice, j.pros, j.cons, j.scen, planText(j.long), planText(j.short), j.long.state, j.short.state, j.long.maxLev, j.short.maxLev, j.long.q?.qty, j.short.q?.qty, st.lev, missing()]) : seen ? Date.now() - seen > 10000 ? 'cut' : 'wait' : ''; if (key === shown) return; shown = key;
   const v = $('final'); v.replaceChildren(el('h2', '체어의 최종 종합판단')); if (!j) { v.append(el('p', key === 'cut' ? '시세가 끊겨 판단하지 않습니다.' : '1일, 4시간, 1시간봉을 기다리고 있습니다.')); return; }
