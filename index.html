@@ -61,7 +61,7 @@ label{display:grid;gap:2px}label input{width:100%;font-size:16px}.wide{grid-temp
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.way{border:3px solid #20242e;padding:10px;display:grid;gap:6px;align-content:start}.way .row b{font-size:30px;line-height:1.2}.way .tag{background:var(--btc);padding:0 7px}.way dl{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}
 #calbox li{border-bottom:2px solid var(--line);padding:6px 0;display:grid}#calbox span{color:var(--sub)}
 @media(min-width:701px){#calc{grid-template-columns:repeat(4,1fr)}#out{grid-template-columns:repeat(3,1fr)}}
-textarea{width:100%;padding:8px}#street canvas{width:100%;height:54px}
+textarea{width:100%;padding:8px}textarea,select{font-size:16px}#street canvas{width:100%;height:54px}
 footer{padding-block:12px 28px}
 dialog{border:4px solid #20242e;background:var(--paper);color:#20242e;width:min(520px,calc(100vw - 32px));padding:18px}dialog::backdrop{background:#20242e99}
 dialog h2{font-size:30px;line-height:1.2;margin-bottom:10px}#db{white-space:pre-line}dialog form{display:block;margin-top:16px}
@@ -301,12 +301,14 @@ const LEV = [[10, .3], [25, .3], [50, .25], [100, .15]];
 // 청산맵 추정: 미결제약정이 늘어난 시간의 평균 가격에 롱과 숏이 같은 양 생겼다고 보고, 배율 비중을 가정해 청산가를 계산한다. 이미 지나간 가격은 지운다
 function liqMap(oi, h1, now, step = 200, reach = .12) {
   const at = new Map(h1.map(b => [b.t, b])), longs = new Map(), shorts = new Map(), add = (m, p, v) => { const k = Math.round(p / step) * step; m.set(k, (m.get(k) || 0) + v); };
+  const sweep = b => { for (const k of longs.keys()) if (k >= b.l) longs.delete(k); for (const k of shorts.keys()) if (k <= b.h) shorts.delete(k); };
   for (let i = 1; i < oi.length; i++) {
     const b = at.get(Math.floor(oi[i - 1].t / 36e5) * 36e5); if (!b) continue; const d = oi[i].v - oi[i - 1].v;
-    for (const k of longs.keys()) if (k >= b.l) longs.delete(k); for (const k of shorts.keys()) if (k <= b.h) shorts.delete(k);
+    sweep(b);
     if (d < 0) { const q = oi[i].v / oi[i - 1].v; for (const m of [longs, shorts]) for (const [k, v] of m) m.set(k, v * q); }
     else { const p = (b.h + b.l + b.c) / 3; for (const [L, w] of LEV) { add(longs, p * (1 - 1 / L + MMR), d * w); add(shorts, p * (1 + 1 / L - MMR), d * w); } }
   }
+  const end = Math.floor(oi[oi.length - 1].t / 36e5) * 36e5; for (const b of h1) if (b.t >= end) sweep(b); // 아직 끝나지 않은 시간에 지나간 가격도 지운다
   const pick = (m, ok) => [...m].filter(([p, v]) => ok(p) && Math.abs(p / now - 1) <= reach && v > 0).map(([p, v]) => ({ p, v })).sort((a, b) => b.p - a.p), up = pick(shorts, p => p > now), dn = pick(longs, p => p < now), top = a => a.reduce((x, y) => !x || y.v > x.v ? y : x, null), sum = a => a.reduce((s, x) => s + x.v, 0);
   return up.length || dn.length ? { up, dn, upMax: top(up), dnMax: top(dn), upSum: sum(up), dnSum: sum(dn), step } : null;
 }
@@ -380,7 +382,7 @@ function speak(b, s, info, pl, side, lev, d, j) {
 function conclude(b, s, info, d, pl, side, j) {
   const out = [], p = d.p, ev = d.ev[0], m = ev && (ev.t - Date.now()) / 6e4, f = info.funding, M = d.map, C = d.cvd, O = d.oi, atp = s.atr[b.length - 1];
   if (pl.warn.length) out.push([1, '내 계획: ' + pl.warn[0]]);
-  if (ev && m <= 60) out.push([1, `${ev.name} ${until(ev.t - Date.now())}. 발표 전후에는 새로 들어가지 않는 편이 안전합니다.`]); else if (ev && m <= 1440) out.push([0, `오늘 ${ev.name}가 있습니다. ${until(ev.t - Date.now())}입니다.`]);
+  if (ev && m <= 60) out.push([1, `${ev.name}: ${until(ev.t - Date.now())}. 발표 전후에는 새로 들어가지 않는 편이 안전합니다.`]); else if (ev && m <= 1440) out.push([0, `24시간 안에 중요 발표가 있습니다. ${ev.name}: ${until(ev.t - Date.now())}.`]);
   if (O?.side > 0 && (f >= .0003 || d.ls >= .65)) out.push([1, '새 롱이 늘면서 롱 쏠림도 큽니다. 갑자기 내리면 롱 청산이 이어질 수 있습니다.']); if (O?.side < 0 && (f <= -.0003 || d.ls <= .4)) out.push([1, '새 숏이 늘면서 숏 쏠림도 큽니다. 갑자기 오르면 숏 청산이 이어질 수 있습니다.']);
   if (C?.split) out.push([1, C.split === 'sell' ? '가격은 올랐지만 시장가로는 매도가 더 많습니다. 추격 롱을 조심하세요.' : '가격은 내렸지만 시장가로는 매수가 더 많습니다. 추격 숏을 조심하세요.']);
   const near = M && [M.upMax, M.dnMax].filter(Boolean).filter(x => Math.abs(x.p - p) < atp * 3)[0]; if (near) out.push([1, `추정 청산 구간 ${usd(near.p, 0)}이 가깝습니다. 닿으면 움직임이 빨라질 수 있습니다.`]);
@@ -416,14 +418,14 @@ function judge(b, s, info, d, { h4, d1, lev, account, risk }) {
   const make = side => { const k = side === 'long' ? 1 : -1, up = k > 0 ? '상승' : '하락', off = k > 0 ? '하락' : '상승';
     if (go !== k) { const need = [fr[1][1] !== k && `4시간봉이 ${up}으로 바뀌`, fr[2][1] === -k && `1시간봉이 ${off}에서 벗어나`].filter(Boolean); return { side, trend: false, ok: false, state: `대기, 조건 2개 중 ${2 - need.length}개 맞음`, wait: `${need.join('고, ')}면 ${k > 0 ? '눌림 롱' : '반등 숏'}을 봅니다.${slow.side !== k ? ' 50일선과 반대라 작게만 봅니다.' : ''}` }; }
     const { entry, stop, target, why, rr } = setup(z, atr, s.ma20[i], k, M), q = plan({ side, entry, stop, lev, account, risk: vs ? risk / 2 : risk }), stopPct = Math.abs(stop / entry - 1), maxLev = Math.max(1, Math.floor(1 / (stopPct / .7 + MMR)));
-    const state = soon ? '발표 전이라 보류' : dir !== k ? '수급이 받쳐 주지 않아 쉬기' : k * (p - stop) <= 0 ? '손절가를 지나 무효' : rr < 1 ? '손익비가 나빠 쉬기' : vs ? '큰 방향과 반대, 작게만' : '우선 검토';
+    const state = soon ? '발표 전후라 보류' : dir !== k ? '다른 신호가 받쳐 주지 않아 쉬기' : k * (p - stop) <= 0 ? '손절가를 지나 무효' : rr < 1 ? '손익비가 나빠 쉬기' : vs ? '큰 방향과 반대, 작게만' : '우선 검토';
     return { side, trend: true, entry, stop, target, why, rr, state, q, maxLev: lev > maxLev ? maxLev : null, vs, ok: state === '우선 검토' || state === '큰 방향과 반대, 작게만', when: `${usd(entry, 0)} 근처까지 ${k > 0 ? '내려왔다가 다시 오르는' : '올랐다가 다시 내리는'} 1시간봉을 확인한 뒤` }; };
   const long = make('long'), short = make('short'), pros = sig.filter(x => x.side > 0).map(x => x.why), cons = sig.filter(x => x.side < 0).map(x => x.why), next = (a, base, k) => a.map(x => x[0]).filter(x => k * (x - base) > atr * .5).sort((x, y) => k * (x - y))[0];
   const scen = [
     { k: 1, name: '상승', text: `${usd(R, 0)} 위에서 1시간봉이 끝나면 ${usd(next(ups, R, 1), 0)}까지 열릴 수 있습니다. 바로 따라 사지 말고 되돌림을 기다립니다.` },
     { k: 0, name: '횡보', text: `${usd(S, 0)}~${usd(R, 0)} 안에 머물면 방향이 없는 구간입니다. 가운데에서는 들어가지 않습니다.` },
     { k: -1, name: '하락', text: `${usd(S, 0)} 아래에서 1시간봉이 끝나면 ${usd(next(dns, S, -1), 0)}까지 밀릴 수 있습니다. 바로 따라 팔지 말고 반등을 기다립니다.` }].map(x => ({ ...x, main: x.k === dir }));
-  const pick = go > 0 ? long : go < 0 ? short : null, advice = soon ? `${ev.name} 발표가 ${until(ev.t - Date.now())}라 새로 들어가지 않습니다.` : !pick ? '4시간과 1시간의 방향이 맞지 않아 쉽니다.' : pick.ok && vs ? `50일선과 반대인 ${go > 0 ? '눌림 롱' : '반등 숏'} 자리입니다. 과거 성적이 나빴으니 쉬거나 크기를 절반으로 줄이세요.` : pick.ok ? `단기 흐름과 큰 방향이 맞습니다. ${pick.side === 'long' ? '눌림 롱' : '반등 숏'}을 우선 봅니다.` : `단기 흐름은 ${go > 0 ? '상승' : '하락'}이지만 ${pick.state}를 권합니다.`.replace('무효를 권합니다', '무효입니다');
+  const pick = go > 0 ? long : go < 0 ? short : null, advice = soon ? `${ev.name}: ${until(ev.t - Date.now())}. 발표 전후라 새로 들어가지 않습니다.` : !pick ? '4시간과 1시간의 방향이 맞지 않아 쉽니다.' : pick.ok && vs ? `50일선과 반대인 ${go > 0 ? '눌림 롱' : '반등 숏'} 자리입니다. 과거 성적이 나빴으니 쉬거나 크기를 절반으로 줄이세요.` : pick.ok ? `단기 흐름과 큰 방향이 맞습니다. ${pick.side === 'long' ? '눌림 롱' : '반등 숏'}을 우선 봅니다.` : `단기 흐름은 ${go > 0 ? '상승' : '하락'}이지만 ${pick.state}를 권합니다.`.replace('무효를 권합니다', '무효입니다');
   return { slow, fr, go, score, dir, label, pros, cons, scen, long, short, advice, sig, R, S };
 }
 const planText = x => x.wait || `${x.when}\n진입 ${usd(x.entry)}, 손절 ${usd(x.stop)}, 목표 ${usd(x.target)} (${x.why})\n손익비 ${x.rr.toFixed(1)} (수수료 포함)`;
@@ -469,7 +471,8 @@ function mergeLog(a, b) {
 const $ = id => document.getElementById(id), el = (t, x, c) => { const e = document.createElement(t); if (x != null) e.textContent = x; if (c) e.className = c; return e; };
 const KEY = 'dot-futures', st = { feed: 'binance', tf: '15m', zoom: 80, ma: true, bb: true, west: false, side: 'long', lev: 5, stop: '', account: 1000, risk: 1 };
 try { const o = JSON.parse(localStorage.getItem(KEY)) || {}; for (const k in st) if (typeof o[k] === typeof st[k]) st[k] = o[k]; } catch {}
-if (!FEEDS[st.feed]) st.feed = 'binance'; if (!FRAMES[st.tf]) st.tf = '15m';
+if (!FEEDS[st.feed]) st.feed = 'binance'; if (!FRAMES[st.tf]) st.tf = '15m'; if (st.side !== 'short') st.side = 'long';
+st.zoom = Math.max(30, Math.min(360, Math.round(st.zoom) || 80)); st.lev = Math.max(1, Math.min(100, Math.round(st.lev) || 5)); if (!(st.account > 0)) st.account = 1000; if (!(st.risk > 0)) st.risk = 1;
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch {} };
 let bars = [], s = null, info = {}, ws, gen = 0, seen = 0, tries = 0, timer, dirty = false, cross = null, entryTyped = false, pl = { warn: [] }, loading = false, ext = { liqs: [] }, live = new Map(), liveH = new Map(), dg = null, jg = null, asked = 0;
 
@@ -495,7 +498,7 @@ async function calendar() { const K = KEY + '-cal'; try { const o = JSON.parse(l
 // 1시간봉이 새로 시작되면 바로 다시 받아, 끝난 봉을 빠뜨리지 않는다
 const lateH1 = () => !ext.h1?.length || Date.now() > ext.h1.at(-1).t + 36e5 + 3000;
 function chair() {
-  const { h1, h4, d1 } = ext, p = price(); if (!h1?.length || !h4 || !d1 || p == null || Date.now() > h1.at(-1).t + 2 * 36e5) return null;
+  const { h1, h4, d1 } = ext, p = price(); if (!h1?.length || !h4 || !d1 || p == null || Date.now() > h1.at(-1).t + 36e5 + 12e4) return null;
   const z = h1.at(-1), b = [...h1.slice(0, -1), { ...z, c: p, h: Math.max(z.h, p), l: Math.min(z.l, p) }]; return judge(b, study(b), info, digest(b, { ...ext, h1: b }, liveH), { h4, d1, lev: st.lev, account: num('account'), risk: num('risk') });
 }
 function connect(fresh) {
@@ -630,9 +633,9 @@ function note(j) {
 }
 async function gradeLog() {
   if (grading) return; grading = true; graded = Date.now();
-  try { for (const f of Object.keys(FEEDS)) { const open = readLog().filter(x => x.feed === f && (x.s === 'wait' || x.s === 'in')); if (!open.length) continue;
+  for (const f of Object.keys(FEEDS)) try { const open = readLog().filter(x => x.feed === f && (x.s === 'wait' || x.s === 'in')); if (!open.length) continue;
     let a = Math.min(...open.map(x => x.next)); for (let i = 0; i < 12; i++) { const end = Math.floor(Date.now() / 3e5) * 3e5; if (a >= end) break; const z = Math.min(end, a + 1000 * 3e5), rows = await grab([FEEDS[f].page(a, z - 1, '5m'), FEEDS[f].rows]); if (!rows.length) break;
-      const log = readLog().map(x => x.feed === f && (x.s === 'wait' || x.s === 'in') ? follow(x, rows.filter(b => b.t < end)) : x); writeLog(log); const left = log.filter(x => x.feed === f && (x.s === 'wait' || x.s === 'in')); if (!left.length) break; const n = Math.min(...left.map(x => x.next)); if (n <= a) break; a = n; } } } catch {}
+      const log = readLog().map(x => x.feed === f && (x.s === 'wait' || x.s === 'in') ? follow(x, rows.filter(b => b.t < end)) : x); writeLog(log); const left = log.filter(x => x.feed === f && (x.s === 'wait' || x.s === 'in')); if (!left.length) break; const n = Math.min(...left.map(x => x.next)); if (n <= a) break; a = n; } } catch {} // 한 거래소가 막혀도 다른 거래소 기록은 채점한다
   grading = false; showLog();
 }
 function showLog() {
