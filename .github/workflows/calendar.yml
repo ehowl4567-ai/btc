@@ -1,1 +1,26 @@
-.github/workflows/calendar.yml
+name: calendar
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: get calendar
+        run: |
+          curl -fsS --max-time 30 --retry 3 --retry-delay 60 -o /tmp/week.json https://nfs.faireconomy.media/ff_calendar_thisweek.json
+          jq 'if type == "array" and length > 0 then {at: (now | floor), events: [.[] | select(.country == "USD" and .impact == "High") | {title, country, date, impact, forecast, previous}]} else error("bad data") end' /tmp/week.json > /tmp/calendar.json
+          mv /tmp/calendar.json calendar.json
+      - name: save
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add calendar.json
+          git commit -m "Update calendar"
+          git pull --rebase
+          git push
