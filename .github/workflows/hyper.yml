@@ -1,0 +1,56 @@
+name: hyper
+on:
+  schedule:
+    - cron: '41 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: hyper
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: get positions
+        run: |
+          cat > hyper.mjs <<'END'
+          // 하이퍼리퀴드 공개 자료로 비트코인 청산가를 모은다. 지갑 주소는 저장하지 않는다
+          import fs from 'node:fs';
+          const wait = ms => new Promise(r => setTimeout(r, ms)), start = Date.now(), LIMIT = 16 * 6e4, GAP = 200;
+          const info = async b => { const r = await fetch('https://api.hyperliquid.xyz/info', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b), signal: AbortSignal.timeout(12000) }); if (!r.ok) throw r.status; return r.json(); };
+          const btc = async () => { const [m, c] = await info({ type: 'metaAndAssetCtxs' }), i = m.universe.findIndex(u => u.name === 'BTC'); return { px: +c[i].markPx, oi: +c[i].openInterest }; };
+          const res = await fetch('https://stats-data.hyperliquid.xyz/Mainnet/leaderboard', { signal: AbortSignal.timeout(9e4) }); if (!res.ok) throw new Error('leaderboard ' + res.status);
+          const rows = (await res.json()).leaderboardRows.map(r => ({ a: r.ethAddress, v: +r.accountValue, m: +(r.windowPerformances.find(w => w[0] === 'month')?.[1].vlm || 0) }));
+          // 돈이 많은 지갑과 최근 한 달 많이 거래한 지갑을 번갈아 본다
+          const A = [...rows].sort((x, y) => y.v - x.v), B = rows.filter(r => r.v > 1000).sort((x, y) => y.m - x.m), list = [...new Set(A.slice(0, 2200).flatMap((r, i) => [r.a, B[i]?.a]).filter(Boolean))];
+          const pos = []; let seen = 0, fail = 0, next = 0, slow = 0, k = 0;
+          await Promise.all(Array.from({ length: 4 }, async () => {
+            while (k < list.length && Date.now() - start < LIMIT) {
+              const user = list[k++];
+              for (let n = 0; n < 4; n++) {
+                const at = Math.max(Date.now(), next, slow); next = at + GAP; await wait(at - Date.now());
+                try { const j = await info({ type: 'clearinghouseState', user }), q = j.assetPositions.find(p => p.position.coin === 'BTC')?.position; seen++; if (q) pos.push([+q.szi, +q.liquidationPx || 0]); break; }
+                catch (e) { if (n === 3) fail++; if (e === 429) slow = Date.now() + 8000; }
+              }
+            }
+          }));
+          if (seen < 500) throw new Error('too few ' + seen);
+          const { px, oi } = await btc(), up = new Map(), dn = new Map(), sum = f => +pos.filter(f).reduce((s, p) => s + Math.abs(p[0]), 0).toFixed(1);
+          for (const [q, l] of pos) { if (!(l > 0) || Math.abs(l / px - 1) > .15 || (q > 0) !== (l < px)) continue; const m = q > 0 ? dn : up, s = Math.round(l / 100) * 100, o = m.get(s) || [0, 0]; m.set(s, [o[0] + Math.abs(q), o[1] + 1]); }
+          const flat = m => [...m].sort((a, b) => a[0] - b[0]).map(([p, [v, n]]) => [p, +v.toFixed(2), n]);
+          const out = { at: Math.floor(Date.now() / 1000), px, oi, seen, holders: pos.length, long: sum(p => p[0] > 0), short: sum(p => p[0] < 0), up: flat(up), dn: flat(dn) };
+          fs.writeFileSync(process.argv[2] || 'hyper.json', JSON.stringify(out)); console.log(JSON.stringify({ ...out, up: out.up.length, dn: out.dn.length, fail, wallets: list.length, sec: Math.round((Date.now() - start) / 1000) }));
+          END
+          mkdir out
+          node hyper.mjs out/hyper.json
+      - name: save
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add hyper.json
+          git commit -q -m "Update hyper"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
